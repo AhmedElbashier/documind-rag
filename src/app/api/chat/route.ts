@@ -1,42 +1,19 @@
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
-import { convertToModelMessages, streamText, type UIMessage } from 'ai';
+import { convertToModelMessages, streamText } from 'ai';
+import { parseChatRequest } from '@/lib/chat-request';
 import { embedText, toPgVector } from '@/lib/embeddings';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 
 // Explicitly pass GEMINI_API_KEY because @ai-sdk/google defaults to GOOGLE_GENERATIVE_AI_API_KEY
 const google = createGoogleGenerativeAI({ apiKey: process.env.GEMINI_API_KEY! });
 
-/** Read text from an AI SDK UI message (`parts`) or a legacy `{ content }` payload. */
-function getMessageText(message: UIMessage | { content?: unknown; parts?: unknown } | undefined): string {
-  if (!message) return "";
-  const parts = (message as UIMessage).parts;
-  if (Array.isArray(parts)) {
-    return parts
-      .filter((p): p is { type: "text"; text: string } => p != null && p.type === "text" && typeof (p as { text?: unknown }).text === "string")
-      .map((p) => p.text)
-      .join("");
-  }
-  const content = (message as { content?: unknown }).content;
-  if (typeof content === "string") return content;
-  return "";
-}
-
 export async function POST(req: Request) {
   try {
-    const { messages, documentId }: { messages?: UIMessage[]; documentId?: string } = await req.json();
-
-    if (!documentId) {
-      return new Response("documentId is required", { status: 400 });
+    const parsed = await parseChatRequest(req);
+    if (!parsed.ok) {
+      return new Response(parsed.error, { status: parsed.status });
     }
-
-    if (!Array.isArray(messages) || messages.length === 0) {
-      return new Response("messages are required", { status: 400 });
-    }
-
-    const query = getMessageText(messages[messages.length - 1]);
-    if (!query.trim()) {
-      return new Response("A text message is required", { status: 400 });
-    }
+    const { messages, documentId, query } = parsed.value;
 
     // 1. Embed the user query with the same model + dimension used at indexing time
     const embedding = await embedText(query, 'RETRIEVAL_QUERY');

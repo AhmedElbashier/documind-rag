@@ -49,11 +49,17 @@ npm run dev
 | `GEMINI_API_KEY` | embeddings + chat |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRO_PRICE_ID`, `NEXT_PUBLIC_SITE_URL` | optional, for `/pricing` |
 
+Checks: `npm run typecheck` and `npm test` (node --test, no network or keys needed).
+`/api/chat` validates the request in `src/lib/chat-request.ts` before any Gemini or
+Supabase call: malformed JSON, a `documentId` that is not a UUID, or a last message
+that is not a non-empty user question (max 4,000 chars) get a 400 instead of a 500.
+
 ## Project structure
 
 ```
 src/app/actions.ts               processPDF, fetchDocuments, deleteDocument
 src/app/api/chat/route.ts        retrieval + streaming chat
+src/lib/chat-request.ts          /api/chat request validation (tested in test/)
 src/lib/embeddings.ts            embedding model + dimension (single source of truth)
 src/app/api/stripe/*             checkout + webhook
 src/app/hub/[id]/ChatWorkspace.tsx
@@ -65,7 +71,7 @@ supabase_rls.sql                 row level security and privilege lockdown
 ## Roadmap
 
 - Row Level Security per user and per-user document scoping
-- Tests for chunking and retrieval; CI workflow
+- Tests for chunking and retrieval (request validation is covered); CI workflow
 - Clickable page citations that jump the PDF viewer to the cited page
 
 ## License
