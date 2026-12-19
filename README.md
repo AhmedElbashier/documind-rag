@@ -50,6 +50,9 @@ npm run dev
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRO_PRICE_ID`, `NEXT_PUBLIC_SITE_URL` | optional, for `/pricing` |
 
 Checks: `npm run typecheck` and `npm test` (node --test, no network or keys needed).
+`npm run build` needs the Supabase and Stripe variables to be set, because those clients
+are created while Next.js collects page data; placeholder values are enough for a build.
+`.github/workflows/ci.yml` runs typecheck, tests and the build on Node 24 with placeholders.
 `/api/chat` validates the request in `src/lib/chat-request.ts` before any Gemini or
 Supabase call: malformed JSON, a `documentId` that is not a UUID, or a last message
 that is not a non-empty user question (max 4,000 chars) get a 400 instead of a 500.
@@ -71,7 +74,7 @@ supabase_rls.sql                 row level security and privilege lockdown
 ## Roadmap
 
 - Row Level Security per user and per-user document scoping
-- Tests for chunking and retrieval (request validation is covered); CI workflow
+- Tests for chunking and retrieval (request validation is covered)
 - Clickable page citations that jump the PDF viewer to the cited page
 
 ## License
