@@ -1,6 +1,11 @@
 "use server";
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import {
+  filterEmbeddableChunks,
+  hasUsableDocumentText,
+  joinPageTexts,
+} from "@/lib/document-text";
 import { embedText, toPgVector } from "@/lib/embeddings";
 import { WebPDFLoader } from "@langchain/community/document_loaders/web/pdf";
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
@@ -16,7 +21,27 @@ export async function processPDFAction(formData: FormData) {
       throw new Error("Only PDF files are supported");
     }
 
-    // 1. Ensure storage bucket exists, then upload file
+    // 1. Extract + chunk first so blank/whitespace-only PDFs fail before Storage/DB writes.
+    // WebPDFLoader returns one Document per page. Joining empty pages yields "\n\n",
+    // which is truthy and used to slip past a bare `if (!fullTextContext)` guard.
+    const loader = new WebPDFLoader(file);
+    const rawDocs = await loader.load();
+    const fullTextContext = joinPageTexts(rawDocs.map((doc) => doc.pageContent));
+    if (!hasUsableDocumentText(fullTextContext)) {
+      throw new Error("Could not extract any text from the PDF.");
+    }
+
+    const splitter = new RecursiveCharacterTextSplitter({
+      chunkSize: 1000,
+      chunkOverlap: 200,
+    });
+    // Retain page metadata; drop whitespace-only chunks that would waste embeddings.
+    const chunks = filterEmbeddableChunks(await splitter.splitDocuments(rawDocs));
+    if (chunks.length === 0) {
+      throw new Error("Could not extract any text from the PDF.");
+    }
+
+    // 2. Ensure storage bucket exists, then upload file
     const { data: buckets } = await supabaseAdmin.storage.listBuckets();
     const bucketExists = buckets?.some((b) => b.name === "documents");
     if (!bucketExists) {
@@ -33,22 +58,10 @@ export async function processPDFAction(formData: FormData) {
       throw new Error(`Storage upload error: ${uploadError.message}`);
     }
 
-    // Get public URL of the uploaded file
     const { data: publicUrlData } = supabaseAdmin.storage
       .from("documents")
       .getPublicUrl(uploadData.path);
     const fileUrl = publicUrlData.publicUrl;
-
-    // 2. Extract text from PDF by page using LangChain's WebPDFLoader
-    const loader = new WebPDFLoader(file);
-    const rawDocs = await loader.load(); // Returns an array of Document objects (one per page)
-    
-    // Combine all text for the Documents table, but we will chunk logically next
-    const fullTextContext = rawDocs.map(doc => doc.pageContent).join("\n\n");
-
-    if (!fullTextContext) {
-      throw new Error("Could not extract any text from the PDF.");
-    }
 
     // 3. Store document in Supabase
     const { data: document, error: docError } = await supabaseAdmin
@@ -67,16 +80,7 @@ export async function processPDFAction(formData: FormData) {
 
     const documentId = document.id;
 
-    // 4. Split and Chunk Text efficiently while retaining page metadata
-    const splitter = new RecursiveCharacterTextSplitter({
-      chunkSize: 1000,
-      chunkOverlap: 200,
-    });
-    
-    // Split the docs (which already contain metadata.loc.pageNumber natively)
-    const chunks = await splitter.splitDocuments(rawDocs);
-
-    // 5. Store embeddings in vector DB
+    // 4. Store embeddings in vector DB
     for (const chunk of chunks) {
       // Same model + dimension as the query side (see src/lib/embeddings.ts)
       const embedding = await embedText(chunk.pageContent, "RETRIEVAL_DOCUMENT");
